@@ -3,7 +3,7 @@ class ApiConfig {
   /// Base URL defaulting to the Android Emulator host alias (`10.0.2.2:8000`).
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000',
+    defaultValue: 'https://greenhouse-backend-9usj.onrender.com',
   );
 
   /// Standard JSON media type used by the `/auth` endpoint.
@@ -25,3 +25,4 @@ class ApiConfig {
     return parsed.replace(queryParameters: queryParameters);
   }
 }
+
