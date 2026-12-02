@@ -6,8 +6,10 @@ api_platform:
         cache_headers:
             vary: ['Content-Type', 'Authorization', 'Origin']
     swagger:
-       api_keys:
-           JWT:
-               name: Authorization
-               type: header 
-               
+        api_keys:
+            JWT:
+                name: Authorization
+                type: header
+            DeviceToken:
+                name: X-Device-Token
+                type: header

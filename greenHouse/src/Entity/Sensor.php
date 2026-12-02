@@ -31,6 +31,11 @@ class Sensor
     #[ORM\ManyToOne(inversedBy: 'sensors')]
     #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
     private ?Device $device = null;
+    #[ORM\Column(nullable: true)]
+    private ?float $minThreshold = null;
+
+    #[ORM\Column(nullable: true)]
+    private ?float $maxThreshold = null;
 
     /**
      * @var Collection<int, Measurement>
@@ -116,6 +121,27 @@ class Sensor
                 $measurement->setSensor(null);
             }
         }
+        return $this;
+    }
+    public function getMinThreshold(): ?float
+    {
+        return $this->minThreshold;
+    }
+
+    public function setMinThreshold(?float $minThreshold): static
+    {
+        $this->minThreshold = $minThreshold;
+        return $this;
+    }
+
+    public function getMaxThreshold(): ?float
+    {
+        return $this->maxThreshold;
+    }
+
+    public function setMaxThreshold(?float $maxThreshold): static
+    {
+        $this->maxThreshold = $maxThreshold;
         return $this;
     }
 }
