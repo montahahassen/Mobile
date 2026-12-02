@@ -83,4 +83,5 @@ class Measurement
         $this->sensor = $sensor;
         return $this;
     }
+    
 }
