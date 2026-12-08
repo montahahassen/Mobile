@@ -31,9 +31,9 @@ class Sensor {
   /// Numeric parent device ID parsed from [deviceIri].
   int? get deviceId => extractIdFromIri(deviceIri);
 
-  /// Maps backend [type] strings flexibly to a [GreenhouseSensorType].
-  GreenhouseSensorType? get normalizedType {
-    final key = type.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  /// Normalizes backend `type` strings into a [GreenhouseSensorType].
+  static GreenhouseSensorType? normalizeType(String rawType) {
+    final key = rawType.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
     return switch (key) {
       'temperature' || 'temp' => GreenhouseSensorType.temperature,
       'airhumidity' || 'humidity' || 'hum' => GreenhouseSensorType.airHumidity,
@@ -43,6 +43,9 @@ class Sensor {
       _ => null,
     };
   }
+
+  /// Maps backend [type] strings flexibly to a [GreenhouseSensorType].
+  GreenhouseSensorType? get normalizedType => normalizeType(type);
 
   /// Parses a [Sensor] from an API Platform JSON-LD item.
   factory Sensor.fromJson(Map<String, dynamic> json) {

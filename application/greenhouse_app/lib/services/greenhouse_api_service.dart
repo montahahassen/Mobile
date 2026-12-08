@@ -4,9 +4,12 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../config/api_config.dart';
+import '../models/alert.dart';
 import '../models/api_helpers.dart';
 import '../models/auth_session.dart';
 import '../models/command.dart';
+import '../models/dashboard_history.dart';
+import '../models/dashboard_sensor_latest.dart';
 import '../models/device.dart';
 import '../models/measurement.dart';
 import '../models/sensor.dart';
@@ -281,6 +284,231 @@ class GreenhouseApiService {
 
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
     return DeviceCommand.fromJson(decoded);
+  }
+
+  /// Fetches latest sensor summaries from `GET /api/dashboard/latest`.
+  Future<List<DashboardSensorLatest>> fetchDashboardLatest() async {
+    late final http.Response response;
+    try {
+      response = await _client
+          .get(
+            ApiConfig.uri('/api/dashboard/latest'),
+            headers: {
+              'Accept': ApiConfig.jsonContentType,
+              'Authorization': 'Bearer ${session.token}',
+            },
+          )
+          .timeout(_requestTimeout);
+    } on TimeoutException {
+      throw ApiException(
+        'Request to /api/dashboard/latest timed out after ${_requestTimeout.inSeconds} seconds.',
+      );
+    } catch (error) {
+      throw ApiException('Unable to reach server: $error');
+    }
+
+    if (response.statusCode != 200) {
+      throw ApiException(
+        extractApiErrorMessage(
+          response,
+          fallback: 'Failed to load dashboard latest',
+        ),
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      );
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(DashboardSensorLatest.fromJson)
+        .toList();
+  }
+
+  /// Combines [DashboardSensorLatest] items into a single [SensorReading].
+  static SensorReading? buildReadingFromDashboardLatest(
+    List<DashboardSensorLatest> items,
+  ) {
+    final byType = <GreenhouseSensorType, DashboardSensorLatest>{};
+    for (final item in items) {
+      final type = item.normalizedType;
+      if (type != null && item.value != null) {
+        byType[type] = item;
+      }
+    }
+
+    if (byType.isEmpty) return null;
+
+    DateTime latestTimestamp =
+        byType.values.first.measuredAt ?? DateTime.now();
+    for (final item in byType.values.skip(1)) {
+      final ts = item.measuredAt;
+      if (ts != null && ts.isAfter(latestTimestamp)) {
+        latestTimestamp = ts;
+      }
+    }
+
+    return SensorReading(
+      temperature: byType[GreenhouseSensorType.temperature]?.value ?? 0.0,
+      airHumidity: byType[GreenhouseSensorType.airHumidity]?.value ?? 0.0,
+      soilMoisture: byType[GreenhouseSensorType.soilMoisture]?.value ?? 0.0,
+      lightLevel: byType[GreenhouseSensorType.lightLevel]?.value ?? 0.0,
+      measuredAt: latestTimestamp,
+    );
+  }
+
+  /// Fetches historical chart series from `GET /api/dashboard/history`.
+  Future<DashboardHistorySeries> fetchDashboardHistory({
+    required String sensorType,
+    int limit = 200,
+  }) async {
+    final response = await _requestDashboardHistory(sensorType, limit);
+    if (response.statusCode == 404) {
+      final fallbackType = sensorType == 'light_level'
+          ? 'light'
+          : (sensorType == 'light' ? 'light_level' : null);
+      if (fallbackType != null) {
+        final retry = await _requestDashboardHistory(fallbackType, limit);
+        if (retry.statusCode == 200) {
+          final decoded = jsonDecode(retry.body) as Map<String, dynamic>;
+          return DashboardHistorySeries.fromJson(decoded);
+        }
+      }
+    }
+
+    if (response.statusCode != 200) {
+      throw ApiException(
+        extractApiErrorMessage(
+          response,
+          fallback: 'Failed to load sensor history',
+        ),
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      );
+    }
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    return DashboardHistorySeries.fromJson(decoded);
+  }
+
+  Future<http.Response> _requestDashboardHistory(
+    String sensorType,
+    int limit,
+  ) async {
+    try {
+      return await _client
+          .get(
+            ApiConfig.uri('/api/dashboard/history', {
+              'sensor': sensorType,
+              'limit': '$limit',
+            }),
+            headers: {
+              'Accept': ApiConfig.jsonContentType,
+              'Authorization': 'Bearer ${session.token}',
+            },
+          )
+          .timeout(_requestTimeout);
+    } on TimeoutException {
+      throw ApiException(
+        'Request to /api/dashboard/history timed out after ${_requestTimeout.inSeconds} seconds.',
+      );
+    } catch (error) {
+      throw ApiException('Unable to reach server: $error');
+    }
+  }
+
+  /// Checks backend & database health via `GET /api/health`.
+  Future<bool> checkHealth() async {
+    late final http.Response response;
+    try {
+      response = await _client
+          .get(
+            ApiConfig.uri('/api/health'),
+            headers: {
+              'Accept': ApiConfig.jsonContentType,
+              'Authorization': 'Bearer ${session.token}',
+            },
+          )
+          .timeout(_requestTimeout);
+    } catch (_) {
+      return false;
+    }
+
+    if (response.statusCode != 200) return false;
+    try {
+      final decoded = jsonDecode(response.body);
+      return decoded is Map<String, dynamic> && decoded['status'] == 'ok';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Fetches recent threshold alerts via `GET /api/alerts`.
+  Future<List<GreenhouseAlert>> fetchAlerts() async {
+    late final http.Response response;
+    try {
+      response = await _client
+          .get(
+            ApiConfig.uri('/api/alerts'),
+            headers: {
+              'Accept': ApiConfig.jsonContentType,
+              'Authorization': 'Bearer ${session.token}',
+            },
+          )
+          .timeout(_requestTimeout);
+    } on TimeoutException {
+      throw ApiException(
+        'Request to /api/alerts timed out after ${_requestTimeout.inSeconds} seconds.',
+      );
+    } catch (error) {
+      throw ApiException('Unable to reach server: $error');
+    }
+
+    if (response.statusCode != 200) {
+      throw ApiException(
+        extractApiErrorMessage(response, fallback: 'Failed to load alerts'),
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      );
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(GreenhouseAlert.fromJson)
+        .toList();
+  }
+
+  /// Marks an alert as read via `PATCH /api/alerts/{id}/read`.
+  Future<void> markAlertAsRead(int alertId) async {
+    late final http.Response response;
+    try {
+      response = await _client
+          .patch(
+            ApiConfig.uri('/api/alerts/$alertId/read'),
+            headers: {
+              'Accept': ApiConfig.jsonContentType,
+              'Authorization': 'Bearer ${session.token}',
+            },
+          )
+          .timeout(_requestTimeout);
+    } on TimeoutException {
+      throw ApiException(
+        'Request to mark alert read timed out after ${_requestTimeout.inSeconds} seconds.',
+      );
+    } catch (error) {
+      throw ApiException('Unable to reach server: $error');
+    }
+
+    if (response.statusCode != 200) {
+      throw ApiException(
+        extractApiErrorMessage(response, fallback: 'Failed to update alert'),
+        statusCode: response.statusCode,
+        responseBody: response.body,
+      );
+    }
   }
 
   Future<List<Map<String, dynamic>>> _getCollection(String initialPath) async {
