@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
+import '../models/dashboard_history.dart';
 import '../models/device.dart';
+import '../models/sensor.dart';
 import '../models/sensor_reading.dart';
 import '../services/api_exception.dart';
 import '../services/fake_sensor_service.dart';
@@ -17,6 +19,8 @@ enum HistorySensor {
     icon: Icons.thermostat,
     color: Colors.orange,
     decimals: 1,
+    apiType: 'temperature',
+    sensorType: GreenhouseSensorType.temperature,
   ),
   airHumidity(
     label: 'Air Humidity',
@@ -24,6 +28,8 @@ enum HistorySensor {
     icon: Icons.water_drop,
     color: Colors.blue,
     decimals: 0,
+    apiType: 'air_humidity',
+    sensorType: GreenhouseSensorType.airHumidity,
   ),
   soilMoisture(
     label: 'Soil Moisture',
@@ -31,6 +37,8 @@ enum HistorySensor {
     icon: Icons.grass,
     color: Colors.green,
     decimals: 0,
+    apiType: 'soil_moisture',
+    sensorType: GreenhouseSensorType.soilMoisture,
   ),
   lightLevel(
     label: 'Light Level',
@@ -38,6 +46,8 @@ enum HistorySensor {
     icon: Icons.wb_sunny,
     color: Colors.amber,
     decimals: 0,
+    apiType: 'light_level',
+    sensorType: GreenhouseSensorType.lightLevel,
   );
 
   const HistorySensor({
@@ -46,6 +56,8 @@ enum HistorySensor {
     required this.icon,
     required this.color,
     required this.decimals,
+    required this.apiType,
+    required this.sensorType,
   });
 
   final String label;
@@ -53,6 +65,8 @@ enum HistorySensor {
   final IconData icon;
   final Color color;
   final int decimals;
+  final String apiType;
+  final GreenhouseSensorType sensorType;
 
   double valueOf(SensorReading reading) {
     return switch (this) {
@@ -108,6 +122,7 @@ class HistoryScreen extends StatefulWidget {
     this.apiService,
     this.device,
     this.initialSnapshot,
+    this.useDashboardHistory = true,
   });
 
   /// Optional loader override for testing empty or custom datasets.
@@ -122,6 +137,9 @@ class HistoryScreen extends StatefulWidget {
   /// Optional pre-loaded snapshot from [DashboardScreen].
   final GreenhouseSnapshot? initialSnapshot;
 
+  /// Whether Live Mode should query `/api/dashboard/history` first.
+  final bool useDashboardHistory;
+
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
 }
@@ -134,6 +152,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   HistoryPeriod _selectedPeriod = HistoryPeriod.hours24;
   List<SensorReading> _readings = const [];
   GreenhouseSnapshot? _snapshot;
+  final Map<HistorySensor, DashboardHistorySeries> _historyCache = {};
   bool _isLoading = false;
   String? _errorMessage;
 
@@ -158,11 +177,24 @@ class _HistoryScreenState extends State<HistoryScreen> {
         _readings = const [];
         return;
       }
-      if (!forceRefresh && _snapshot != null) {
-        _readings = _snapshot!.historyForLookback(_selectedPeriod.lookback);
-        return;
+      if (forceRefresh) {
+        _historyCache.clear();
+        _snapshot = null;
+      } else {
+        final cachedSeries = _historyCache[_selectedSensor];
+        if (cachedSeries != null) {
+          _readings = cachedSeries.toSensorReadings(
+            _selectedSensor.sensorType,
+            _selectedPeriod.lookback,
+          );
+          return;
+        }
+        if (_snapshot != null) {
+          _readings = _snapshot!.historyForLookback(_selectedPeriod.lookback);
+          return;
+        }
       }
-      _fetchLiveSnapshot();
+      _fetchLiveHistory();
       return;
     }
 
@@ -170,6 +202,70 @@ class _HistoryScreenState extends State<HistoryScreen> {
       count: _selectedPeriod.pointCount,
       interval: _selectedPeriod.interval,
     );
+  }
+
+  Future<void> _fetchLiveHistory() async {
+    final api = widget.apiService;
+    final device = widget.device;
+    if (api == null || device == null) return;
+
+    final sensor = _selectedSensor;
+    final cached = _historyCache[sensor];
+    if (cached != null) {
+      setState(() {
+        _readings = cached.toSensorReadings(
+          sensor.sensorType,
+          _selectedPeriod.lookback,
+        );
+        _isLoading = false;
+        _errorMessage = null;
+      });
+      return;
+    }
+
+    if (widget.useDashboardHistory) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+
+      try {
+        final series = await api.fetchDashboardHistory(
+          sensorType: sensor.apiType,
+          limit: 200,
+        );
+        if (!mounted) return;
+        _historyCache[sensor] = series;
+        setState(() {
+          if (_selectedSensor == sensor) {
+            _readings = series.toSensorReadings(
+              sensor.sensorType,
+              _selectedPeriod.lookback,
+            );
+          }
+          _isLoading = false;
+        });
+        return;
+      } on ApiException catch (error) {
+        if (error.statusCode != 404) {
+          if (!mounted) return;
+          setState(() {
+            _isLoading = false;
+            _errorMessage = error.message;
+          });
+          return;
+        }
+      } catch (error) {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Failed to load history: $error';
+        });
+        return;
+      }
+    }
+
+    await _fetchLiveSnapshot();
   }
 
   Future<void> _fetchLiveSnapshot() async {
@@ -209,6 +305,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
     if (_selectedSensor == sensor) return;
     setState(() {
       _selectedSensor = sensor;
+      if (_isLiveMode && _snapshot == null) {
+        _loadReadings();
+      }
     });
   }
 

@@ -2,13 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../models/alert.dart';
 import '../models/auth_session.dart';
+import '../models/dashboard_sensor_latest.dart';
 import '../models/device.dart';
+import '../models/sensor.dart';
 import '../models/sensor_reading.dart';
 import '../services/api_exception.dart';
 import '../services/fake_sensor_service.dart';
 import '../services/greenhouse_api_service.dart';
 import '../widgets/sensor_card.dart';
+import 'alerts_screen.dart';
 import 'history_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -47,6 +51,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<Device> _devices = const [];
   Device? _selectedDevice;
   GreenhouseSnapshot? _snapshot;
+  Map<GreenhouseSensorType, DashboardSensorLatest> _latestByType = const {};
+  List<GreenhouseAlert> _alerts = const [];
   bool _isLoadingLive = false;
   bool _isRefreshing = false;
   String? _errorMessage;
@@ -103,30 +109,62 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       List<Device> devices = _devices;
       Device? activeDevice = _selectedDevice;
-      GreenhouseSnapshot? snapshot;
+      GreenhouseSnapshot? snapshot = forceReloadMetadata ? null : _snapshot;
+      Map<GreenhouseSensorType, DashboardSensorLatest> latestByType = const {};
+      SensorReading? latestReading;
 
-      final hasCachedSensors =
-          !forceReloadMetadata &&
-          activeDevice != null &&
-          _snapshot != null &&
-          _snapshot!.sensors.isNotEmpty;
-
-      if (hasCachedSensors) {
-        snapshot = await api.fetchMeasurementsSnapshot(
-          activeDevice,
-          _snapshot!.sensors,
-        );
-      } else {
+      if (forceReloadMetadata || activeDevice == null || devices.isEmpty) {
         devices = await api.fetchUserDevices();
         if (activeDevice != null) {
           final match = devices.where((d) => d.id == activeDevice!.id).toList();
           activeDevice = match.isNotEmpty ? match.first : null;
         }
         activeDevice ??= devices.isNotEmpty ? devices.first : null;
+      }
 
-        if (activeDevice != null) {
-          snapshot = await api.fetchDeviceSnapshot(activeDevice);
+      if (activeDevice != null) {
+        var usedDashboardLatest = false;
+        if (devices.length <= 1) {
+          try {
+            final latestItems = await api.fetchDashboardLatest();
+            if (latestItems.isNotEmpty) {
+              latestByType = {
+                for (final item in latestItems)
+                  if (item.normalizedType != null) item.normalizedType!: item,
+              };
+              latestReading = GreenhouseApiService.buildReadingFromDashboardLatest(
+                latestItems,
+              );
+              usedDashboardLatest = true;
+            }
+          } on ApiException catch (error) {
+            if (error.isUnauthorized) rethrow;
+            if (error.statusCode != 404) rethrow;
+          }
         }
+
+        if (!usedDashboardLatest) {
+          final hasCachedSensors =
+              !forceReloadMetadata &&
+              snapshot != null &&
+              snapshot.sensors.isNotEmpty;
+          snapshot = hasCachedSensors
+              ? await api.fetchMeasurementsSnapshot(
+                  activeDevice,
+                  snapshot.sensors,
+                )
+              : await api.fetchDeviceSnapshot(activeDevice);
+          latestReading = snapshot.latestReading;
+        }
+      } else {
+        snapshot = null;
+      }
+
+      List<GreenhouseAlert> alerts = _alerts;
+      try {
+        alerts = await api.fetchAlerts();
+      } catch (_) {
+        // Keep existing alerts state if alerts endpoint is unavailable.
       }
 
       if (!mounted) return;
@@ -134,7 +172,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _devices = devices;
         _selectedDevice = activeDevice;
         _snapshot = snapshot;
-        _reading = snapshot?.latestReading;
+        _latestByType = latestByType;
+        _alerts = alerts;
+        _reading = latestReading;
         _isLoadingLive = false;
         _errorMessage = null;
       });
@@ -163,6 +203,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() {
       _selectedDevice = device;
       _snapshot = null;
+      _latestByType = const {};
       _isLoadingLive = true;
       _errorMessage = null;
     });
@@ -194,6 +235,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onPressed: () =>
                   _loadLiveData(initialLoad: true, forceReloadMetadata: true),
             ),
+          if (_isLiveMode) _buildAlertsAction(),
           IconButton(
             icon: const Icon(Icons.history),
             tooltip: 'History',
@@ -205,6 +247,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     apiService: widget.apiService,
                     device: _selectedDevice,
                     initialSnapshot: _snapshot,
+                    useDashboardHistory: _devices.length <= 1,
                   ),
                 ),
               );
@@ -242,6 +285,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
 
             _buildConnectionBanner(),
+
+            if (_isLiveMode && _unreadAlertsCount > 0) ...[
+              const SizedBox(height: 12),
+              _buildUnreadAlertsBanner(),
+            ],
 
             if (_errorMessage != null) ...[
               const SizedBox(height: 14),
@@ -285,30 +333,89 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   SensorCard(
                     title: 'Temperature',
                     value: reading!.temperature.toStringAsFixed(1),
-                    unit: '°C',
+                    unit:
+                        _isLiveMode &&
+                            (_latestByType[GreenhouseSensorType.temperature]
+                                    ?.unit
+                                    .isNotEmpty ??
+                                false)
+                        ? _latestByType[GreenhouseSensorType.temperature]!.unit
+                        : '°C',
                     icon: Icons.thermostat,
                     color: Colors.orange,
+                    status: _isLiveMode
+                        ? _latestByType[GreenhouseSensorType.temperature]
+                              ?.status
+                        : null,
+                    thresholdText: _isLiveMode
+                        ? _latestByType[GreenhouseSensorType.temperature]
+                              ?.formattedThresholdRange
+                        : null,
                   ),
                   SensorCard(
                     title: 'Air Humidity',
                     value: reading.airHumidity.toStringAsFixed(0),
-                    unit: '%',
+                    unit:
+                        _isLiveMode &&
+                            (_latestByType[GreenhouseSensorType.airHumidity]
+                                    ?.unit
+                                    .isNotEmpty ??
+                                false)
+                        ? _latestByType[GreenhouseSensorType.airHumidity]!.unit
+                        : '%',
                     icon: Icons.water_drop,
                     color: Colors.blue,
+                    status: _isLiveMode
+                        ? _latestByType[GreenhouseSensorType.airHumidity]
+                              ?.status
+                        : null,
+                    thresholdText: _isLiveMode
+                        ? _latestByType[GreenhouseSensorType.airHumidity]
+                              ?.formattedThresholdRange
+                        : null,
                   ),
                   SensorCard(
                     title: 'Soil Moisture',
                     value: reading.soilMoisture.toStringAsFixed(0),
-                    unit: '%',
+                    unit:
+                        _isLiveMode &&
+                            (_latestByType[GreenhouseSensorType.soilMoisture]
+                                    ?.unit
+                                    .isNotEmpty ??
+                                false)
+                        ? _latestByType[GreenhouseSensorType.soilMoisture]!.unit
+                        : '%',
                     icon: Icons.grass,
                     color: Colors.green,
+                    status: _isLiveMode
+                        ? _latestByType[GreenhouseSensorType.soilMoisture]
+                              ?.status
+                        : null,
+                    thresholdText: _isLiveMode
+                        ? _latestByType[GreenhouseSensorType.soilMoisture]
+                              ?.formattedThresholdRange
+                        : null,
                   ),
                   SensorCard(
                     title: 'Light Level',
                     value: reading.lightLevel.toStringAsFixed(0),
-                    unit: 'lux',
+                    unit:
+                        _isLiveMode &&
+                            (_latestByType[GreenhouseSensorType.lightLevel]
+                                    ?.unit
+                                    .isNotEmpty ??
+                                false)
+                        ? _latestByType[GreenhouseSensorType.lightLevel]!.unit
+                        : 'lux',
                     icon: Icons.wb_sunny,
                     color: Colors.amber,
+                    status: _isLiveMode
+                        ? _latestByType[GreenhouseSensorType.lightLevel]?.status
+                        : null,
+                    thresholdText: _isLiveMode
+                        ? _latestByType[GreenhouseSensorType.lightLevel]
+                              ?.formattedThresholdRange
+                        : null,
                   ),
                 ],
               ),
@@ -459,6 +566,83 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  int get _unreadAlertsCount =>
+      _alerts.where((alert) => !alert.isRead).length;
+
+  Future<void> _openAlerts() async {
+    final api = widget.apiService;
+    if (api == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (context) => AlertsScreen(apiService: api),
+      ),
+    );
+    if (mounted) {
+      _loadLiveData();
+    }
+  }
+
+  Widget _buildAlertsAction() {
+    final unread = _unreadAlertsCount;
+    return IconButton(
+      icon: Badge(
+        isLabelVisible: unread > 0,
+        label: Text('$unread'),
+        child: Icon(
+          unread > 0
+              ? Icons.notifications_active
+              : Icons.notifications_outlined,
+        ),
+      ),
+      tooltip: 'Alerts',
+      onPressed: _openAlerts,
+    );
+  }
+
+  Widget _buildUnreadAlertsBanner() {
+    final unread = _unreadAlertsCount;
+    final latest = _alerts.firstWhere((a) => !a.isRead);
+    return InkWell(
+      onTap: _openAlerts,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.amber.shade50,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.amber.shade300),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.warning_amber_rounded,
+              color: Colors.orange.shade800,
+              size: 22,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                unread == 1
+                    ? latest.message
+                    : '$unread unread alerts — ${latest.message}',
+                style: TextStyle(
+                  color: Colors.orange.shade900,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right, color: Colors.orange.shade800),
+          ],
+        ),
       ),
     );
   }

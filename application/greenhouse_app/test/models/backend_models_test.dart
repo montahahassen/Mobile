@@ -3,6 +3,8 @@ import 'package:greenhouse_app/config/api_config.dart';
 import 'package:greenhouse_app/models/api_helpers.dart';
 import 'package:greenhouse_app/models/auth_session.dart';
 import 'package:greenhouse_app/models/command.dart';
+import 'package:greenhouse_app/models/dashboard_history.dart';
+import 'package:greenhouse_app/models/dashboard_sensor_latest.dart';
 import 'package:greenhouse_app/models/device.dart';
 import 'package:greenhouse_app/models/measurement.dart';
 import 'package:greenhouse_app/models/sensor.dart';
@@ -135,6 +137,59 @@ void main() {
       expect(cmd.action, 'ON');
       expect(cmd.durationSeconds, 30);
       expect(cmd.deviceId, 1);
+    });
+
+    test('DashboardSensorLatest parses status, thresholds, and light alias', () {
+      final temp = DashboardSensorLatest.fromJson(<String, dynamic>{
+        'id': 1,
+        'type': 'temperature',
+        'unit': '°C',
+        'minThreshold': 15,
+        'maxThreshold': 30,
+        'value': 35,
+        'status': 'high',
+        'measuredAt': '2026-12-02T15:48:43+00:00',
+      });
+
+      expect(temp.normalizedType, GreenhouseSensorType.temperature);
+      expect(temp.status, 'high');
+      expect(temp.value, 35.0);
+      expect(temp.formattedThresholdRange, '15–30 °C');
+
+      final light = DashboardSensorLatest.fromJson(<String, dynamic>{
+        'id': 4,
+        'type': 'light',
+        'unit': 'lux',
+        'value': 620,
+        'status': 'normal',
+      });
+
+      expect(light.normalizedType, GreenhouseSensorType.lightLevel);
+      expect(light.formattedThresholdRange, isNull);
+    });
+
+    test('DashboardHistorySeries filters by lookback and sorts chronologically', () {
+      final ref = DateTime.utc(2026, 12, 8, 12, 0);
+      final series = DashboardHistorySeries.fromJson(<String, dynamic>{
+        'sensor': 'temperature',
+        'unit': '°C',
+        'count': 3,
+        'data': [
+          {'value': 27.5, 'measuredAt': ref.subtract(const Duration(minutes: 10)).toIso8601String()},
+          {'value': 18.0, 'measuredAt': ref.subtract(const Duration(days: 3)).toIso8601String()},
+          {'value': 24.0, 'measuredAt': ref.subtract(const Duration(hours: 2)).toIso8601String()},
+        ],
+      });
+
+      final last24h = series.toSensorReadings(
+        GreenhouseSensorType.temperature,
+        const Duration(hours: 24),
+        referenceTime: ref,
+      );
+
+      expect(last24h, hasLength(2));
+      expect(last24h[0].temperature, 24.0);
+      expect(last24h[1].temperature, 27.5);
     });
   });
 }
