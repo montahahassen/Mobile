@@ -154,17 +154,31 @@ class GreenhouseApiService {
   GreenhouseApiService({
     required this.session,
     http.Client? client,
-    Duration? requestTimeout,
-  })  : _client = client ?? http.Client(),
-        _requestTimeout = requestTimeout ?? defaultRequestTimeout;
-
-  static const Duration defaultRequestTimeout = Duration(seconds: 25);
+    this.requestTimeout,
+  }) : _client = client ?? http.Client();
 
   final AuthSession session;
   final http.Client _client;
-  final Duration _requestTimeout;
+  final Duration? requestTimeout;
 
   static const int _maxPages = 50;
+
+  Future<http.Response> _sendWithOptionalTimeout(
+    Future<http.Response> request,
+    String timeoutAction,
+  ) async {
+    try {
+      return requestTimeout == null
+          ? await request
+          : await request.timeout(requestTimeout!);
+    } on TimeoutException {
+      throw ApiException(
+        '$timeoutAction timed out after ${requestTimeout!.inSeconds} seconds.',
+      );
+    } catch (error) {
+      throw ApiException('Unable to reach server: $error');
+    }
+  }
 
   Map<String, String> get _readHeaders => {
         'Accept': ApiConfig.jsonLdContentType,
@@ -251,28 +265,20 @@ class GreenhouseApiService {
     required String action,
     int? durationSeconds,
   }) async {
-    late final http.Response response;
-    try {
-      response = await _client
-          .post(
-            ApiConfig.uri('/api/commands'),
-            headers: _writeHeaders,
-            body: jsonEncode({
-              'actuator': actuator,
-              'action': action,
-              'durationSeconds': ?durationSeconds,
-              'device': '/api/devices/$deviceId',
-              'createdBy': session.userIri,
-            }),
-          )
-          .timeout(_requestTimeout);
-    } on TimeoutException {
-      throw ApiException(
-        'Command request timed out after ${_requestTimeout.inSeconds} seconds.',
-      );
-    } catch (error) {
-      throw ApiException('Unable to reach server: $error');
-    }
+    final response = await _sendWithOptionalTimeout(
+      _client.post(
+        ApiConfig.uri('/api/commands'),
+        headers: _writeHeaders,
+        body: jsonEncode({
+          'actuator': actuator,
+          'action': action,
+          'durationSeconds': ?durationSeconds,
+          'device': '/api/devices/$deviceId',
+          'createdBy': session.userIri,
+        }),
+      ),
+      'Command request',
+    );
 
     if (response.statusCode != 201 && response.statusCode != 200) {
       throw ApiException(
@@ -288,24 +294,16 @@ class GreenhouseApiService {
 
   /// Fetches latest sensor summaries from `GET /api/dashboard/latest`.
   Future<List<DashboardSensorLatest>> fetchDashboardLatest() async {
-    late final http.Response response;
-    try {
-      response = await _client
-          .get(
-            ApiConfig.uri('/api/dashboard/latest'),
-            headers: {
-              'Accept': ApiConfig.jsonContentType,
-              'Authorization': 'Bearer ${session.token}',
-            },
-          )
-          .timeout(_requestTimeout);
-    } on TimeoutException {
-      throw ApiException(
-        'Request to /api/dashboard/latest timed out after ${_requestTimeout.inSeconds} seconds.',
-      );
-    } catch (error) {
-      throw ApiException('Unable to reach server: $error');
-    }
+    final response = await _sendWithOptionalTimeout(
+      _client.get(
+        ApiConfig.uri('/api/dashboard/latest'),
+        headers: {
+          'Accept': ApiConfig.jsonContentType,
+          'Authorization': 'Bearer ${session.token}',
+        },
+      ),
+      'Request to /api/dashboard/latest',
+    );
 
     if (response.statusCode != 200) {
       throw ApiException(
@@ -395,42 +393,36 @@ class GreenhouseApiService {
   Future<http.Response> _requestDashboardHistory(
     String sensorType,
     int limit,
-  ) async {
-    try {
-      return await _client
-          .get(
-            ApiConfig.uri('/api/dashboard/history', {
-              'sensor': sensorType,
-              'limit': '$limit',
-            }),
-            headers: {
-              'Accept': ApiConfig.jsonContentType,
-              'Authorization': 'Bearer ${session.token}',
-            },
-          )
-          .timeout(_requestTimeout);
-    } on TimeoutException {
-      throw ApiException(
-        'Request to /api/dashboard/history timed out after ${_requestTimeout.inSeconds} seconds.',
-      );
-    } catch (error) {
-      throw ApiException('Unable to reach server: $error');
-    }
+  ) {
+    return _sendWithOptionalTimeout(
+      _client.get(
+        ApiConfig.uri('/api/dashboard/history', {
+          'sensor': sensorType,
+          'limit': '$limit',
+        }),
+        headers: {
+          'Accept': ApiConfig.jsonContentType,
+          'Authorization': 'Bearer ${session.token}',
+        },
+      ),
+      'Request to /api/dashboard/history',
+    );
   }
 
   /// Checks backend & database health via `GET /api/health`.
   Future<bool> checkHealth() async {
     late final http.Response response;
     try {
-      response = await _client
-          .get(
-            ApiConfig.uri('/api/health'),
-            headers: {
-              'Accept': ApiConfig.jsonContentType,
-              'Authorization': 'Bearer ${session.token}',
-            },
-          )
-          .timeout(_requestTimeout);
+      final request = _client.get(
+        ApiConfig.uri('/api/health'),
+        headers: {
+          'Accept': ApiConfig.jsonContentType,
+          'Authorization': 'Bearer ${session.token}',
+        },
+      );
+      response = requestTimeout == null
+          ? await request
+          : await request.timeout(requestTimeout!);
     } catch (_) {
       return false;
     }
@@ -446,24 +438,16 @@ class GreenhouseApiService {
 
   /// Fetches recent threshold alerts via `GET /api/alerts`.
   Future<List<GreenhouseAlert>> fetchAlerts() async {
-    late final http.Response response;
-    try {
-      response = await _client
-          .get(
-            ApiConfig.uri('/api/alerts'),
-            headers: {
-              'Accept': ApiConfig.jsonContentType,
-              'Authorization': 'Bearer ${session.token}',
-            },
-          )
-          .timeout(_requestTimeout);
-    } on TimeoutException {
-      throw ApiException(
-        'Request to /api/alerts timed out after ${_requestTimeout.inSeconds} seconds.',
-      );
-    } catch (error) {
-      throw ApiException('Unable to reach server: $error');
-    }
+    final response = await _sendWithOptionalTimeout(
+      _client.get(
+        ApiConfig.uri('/api/alerts'),
+        headers: {
+          'Accept': ApiConfig.jsonContentType,
+          'Authorization': 'Bearer ${session.token}',
+        },
+      ),
+      'Request to /api/alerts',
+    );
 
     if (response.statusCode != 200) {
       throw ApiException(
@@ -483,24 +467,16 @@ class GreenhouseApiService {
 
   /// Marks an alert as read via `PATCH /api/alerts/{id}/read`.
   Future<void> markAlertAsRead(int alertId) async {
-    late final http.Response response;
-    try {
-      response = await _client
-          .patch(
-            ApiConfig.uri('/api/alerts/$alertId/read'),
-            headers: {
-              'Accept': ApiConfig.jsonContentType,
-              'Authorization': 'Bearer ${session.token}',
-            },
-          )
-          .timeout(_requestTimeout);
-    } on TimeoutException {
-      throw ApiException(
-        'Request to mark alert read timed out after ${_requestTimeout.inSeconds} seconds.',
-      );
-    } catch (error) {
-      throw ApiException('Unable to reach server: $error');
-    }
+    final response = await _sendWithOptionalTimeout(
+      _client.patch(
+        ApiConfig.uri('/api/alerts/$alertId/read'),
+        headers: {
+          'Accept': ApiConfig.jsonContentType,
+          'Authorization': 'Bearer ${session.token}',
+        },
+      ),
+      'Request to mark alert read',
+    );
 
     if (response.statusCode != 200) {
       throw ApiException(
@@ -518,21 +494,13 @@ class GreenhouseApiService {
 
     while (nextPath != null && pageCount < _maxPages) {
       pageCount++;
-      late final http.Response response;
-      try {
-        response = await _client
-            .get(
-              ApiConfig.uri(nextPath),
-              headers: _readHeaders,
-            )
-            .timeout(_requestTimeout);
-      } on TimeoutException {
-        throw ApiException(
-          'Request to $nextPath timed out after ${_requestTimeout.inSeconds} seconds.',
-        );
-      } catch (error) {
-        throw ApiException('Unable to reach server: $error');
-      }
+      final response = await _sendWithOptionalTimeout(
+        _client.get(
+          ApiConfig.uri(nextPath),
+          headers: _readHeaders,
+        ),
+        'Request to $nextPath',
+      );
 
       if (response.statusCode != 200) {
         throw ApiException(
