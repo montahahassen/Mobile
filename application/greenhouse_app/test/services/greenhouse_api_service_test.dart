@@ -242,5 +242,129 @@ void main() {
         ),
       );
     });
+
+    test('checkHealth, fetchAlerts, and markAlertAsRead call new backend endpoints', () async {
+      final calls = <String>[];
+      final client = MockClient((request) async {
+        calls.add('${request.method} ${request.url.path}');
+        if (request.url.path == '/api/health') {
+          return http.Response(
+            jsonEncode({'status': 'ok', 'database': 'connected'}),
+            200,
+          );
+        }
+        if (request.url.path == '/api/alerts') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 3,
+                'sensor': 'temperature',
+                'type': 'THRESHOLD_HIGH',
+                'message': 'Temperature trop élevée : 36.0 °C (seuil : 15 - 32)',
+                'isRead': false,
+                'createdAt': '2026-12-08T16:00:00+00:00',
+              },
+            ]),
+            200,
+          );
+        }
+        if (request.url.path == '/api/alerts/3/read' && request.method == 'PATCH') {
+          return http.Response(
+            jsonEncode({'status': 'updated', 'id': 3}),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final api = GreenhouseApiService(session: session, client: client);
+      expect(await api.checkHealth(), isTrue);
+
+      final alerts = await api.fetchAlerts();
+      expect(alerts, hasLength(1));
+      expect(alerts.first.id, 3);
+      expect(alerts.first.type, 'THRESHOLD_HIGH');
+      expect(alerts.first.isRead, isFalse);
+
+      await api.markAlertAsRead(3);
+      expect(
+        calls,
+        ['GET /api/health', 'GET /api/alerts', 'PATCH /api/alerts/3/read'],
+      );
+    });
+
+    test('fetchDashboardLatest and fetchDashboardHistory support latest and light fallback', () async {
+      final requestedUris = <String>[];
+      final client = MockClient((request) async {
+        requestedUris.add('${request.url.path}?${request.url.query}');
+        if (request.url.path == '/api/dashboard/latest') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 1,
+                'type': 'temperature',
+                'unit': '°C',
+                'minThreshold': 15,
+                'maxThreshold': 30,
+                'value': 35,
+                'status': 'high',
+                'measuredAt': '2026-12-02T15:48:43+00:00',
+              },
+              {
+                'id': 4,
+                'type': 'light',
+                'unit': 'lux',
+                'minThreshold': 200,
+                'maxThreshold': 800,
+                'value': 640,
+                'status': 'normal',
+                'measuredAt': '2026-12-02T15:49:43+00:00',
+              },
+            ]),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/dashboard/history') {
+          final sensor = request.url.queryParameters['sensor'];
+          if (sensor == 'light_level') {
+            return http.Response(jsonEncode({'error': 'Sensor not found'}), 404);
+          }
+          if (sensor == 'light') {
+            return http.Response(
+              jsonEncode({
+                'sensor': 'light',
+                'unit': 'lux',
+                'count': 1,
+                'data': [
+                  {'value': 640, 'measuredAt': '2026-12-02T15:49:43+00:00'},
+                ],
+              }),
+              200,
+            );
+          }
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final api = GreenhouseApiService(session: session, client: client);
+      final latest = await api.fetchDashboardLatest();
+      expect(latest, hasLength(2));
+      final combined = GreenhouseApiService.buildReadingFromDashboardLatest(latest);
+      expect(combined?.temperature, 35.0);
+      expect(combined?.lightLevel, 640.0);
+
+      final lightHistory = await api.fetchDashboardHistory(
+        sensorType: 'light_level',
+        limit: 50,
+      );
+      expect(lightHistory.sensor, 'light');
+      expect(lightHistory.data.single.value, 640.0);
+      expect(requestedUris, [
+        '/api/dashboard/latest?',
+        '/api/dashboard/history?sensor=light_level&limit=50',
+        '/api/dashboard/history?sensor=light&limit=50',
+      ]);
+    });
   });
 }
