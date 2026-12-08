@@ -13,44 +13,50 @@ class AuthService {
   AuthService({
     http.Client? client,
     SessionStorage? storage,
-    Duration? requestTimeout,
+    this.requestTimeout,
   })  : _client = client ?? http.Client(),
-        _storage = storage ?? createDefaultSessionStorage(),
-        _requestTimeout = requestTimeout ?? defaultRequestTimeout;
-
-  static const Duration defaultRequestTimeout = Duration(seconds: 25);
+        _storage = storage ?? createDefaultSessionStorage();
 
   final http.Client _client;
   final SessionStorage _storage;
-  final Duration _requestTimeout;
+  final Duration? requestTimeout;
+
+  Future<http.Response> _sendWithOptionalTimeout(
+    Future<http.Response> request,
+    String timeoutAction,
+  ) async {
+    try {
+      return requestTimeout == null
+          ? await request
+          : await request.timeout(requestTimeout!);
+    } on TimeoutException {
+      throw ApiException(
+        '$timeoutAction timed out after ${requestTimeout!.inSeconds} seconds.',
+      );
+    } catch (error) {
+      throw ApiException('Unable to reach server: $error');
+    }
+  }
 
   /// Authenticates a user against `POST /auth` and persists the JWT session.
   Future<AuthSession> login({
     required String email,
     required String password,
   }) async {
-    late final http.Response response;
-    try {
-      response = await _client
-          .post(
-            ApiConfig.uri('/auth'),
-            headers: const {
-              'Content-Type': ApiConfig.jsonContentType,
-              'Accept': ApiConfig.jsonContentType,
-            },
-            body: jsonEncode({
-              'email': email.trim(),
-              'password': password,
-            }),
-          )
-          .timeout(_requestTimeout);
-    } on TimeoutException {
-      throw ApiException(
-        'Login request timed out after ${_requestTimeout.inSeconds} seconds.',
-      );
-    } catch (error) {
-      throw ApiException('Unable to reach server: $error');
-    }
+    final response = await _sendWithOptionalTimeout(
+      _client.post(
+        ApiConfig.uri('/auth'),
+        headers: const {
+          'Content-Type': ApiConfig.jsonContentType,
+          'Accept': ApiConfig.jsonContentType,
+        },
+        body: jsonEncode({
+          'email': email.trim(),
+          'password': password,
+        }),
+      ),
+      'Login request',
+    );
 
     if (response.statusCode != 200) {
       final fallback = response.statusCode == 401
@@ -76,30 +82,22 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    late final http.Response response;
-    try {
-      response = await _client
-          .post(
-            ApiConfig.uri('/api/users'),
-            headers: const {
-              'Content-Type': ApiConfig.jsonLdContentType,
-              'Accept': ApiConfig.jsonLdContentType,
-            },
-            body: jsonEncode({
-              'firstName': firstName.trim(),
-              'lastName': lastName.trim(),
-              'email': email.trim(),
-              'password': password,
-            }),
-          )
-          .timeout(_requestTimeout);
-    } on TimeoutException {
-      throw ApiException(
-        'Registration request timed out after ${_requestTimeout.inSeconds} seconds.',
-      );
-    } catch (error) {
-      throw ApiException('Unable to reach server: $error');
-    }
+    final response = await _sendWithOptionalTimeout(
+      _client.post(
+        ApiConfig.uri('/api/users'),
+        headers: const {
+          'Content-Type': ApiConfig.jsonLdContentType,
+          'Accept': ApiConfig.jsonLdContentType,
+        },
+        body: jsonEncode({
+          'firstName': firstName.trim(),
+          'lastName': lastName.trim(),
+          'email': email.trim(),
+          'password': password,
+        }),
+      ),
+      'Registration request',
+    );
 
     if (response.statusCode != 201 && response.statusCode != 200) {
       throw ApiException(
