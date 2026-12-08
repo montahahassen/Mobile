@@ -1,0 +1,36 @@
+services:
+  php:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: greenhouse_php
+    volumes:
+      - .:/var/www/html
+      - vendor_data:/var/www/html/vendor
+      - var_data:/var/www/html/var
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: dev
+      DATABASE_URL: "postgresql://greenhouse:greenhouse_password@database:5432/greenhouse?serverVersion=18&charset=utf8"
+      DEFAULT_URI: "http://localhost:8000"
+    depends_on:
+      - database
+    command: sh -c "if [ ! -f vendor/autoload_runtime.php ]; then composer install --no-interaction; fi && php -S 0.0.0.0:8000 -t public"
+
+  database:
+    image: postgres:18
+    container_name: greenhouse_db
+    environment:
+      POSTGRES_DB: greenhouse
+      POSTGRES_USER: greenhouse
+      POSTGRES_PASSWORD: greenhouse_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data_v18:/var/lib/postgresql
+
+volumes:
+  postgres_data_v18:
+  vendor_data:
+  var_data:
