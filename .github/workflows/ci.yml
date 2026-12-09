@@ -88,3 +88,8 @@ jobs:
           tags: |
             ala243/greenhouse-backend:latest
             ala243/greenhouse-backend:${{ github.sha }}
+
+      - name: Deploy to Render
+        run: curl --fail-with-body -X POST "$RENDER_DEPLOY_HOOK_URL"
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
