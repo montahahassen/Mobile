@@ -1,3 +1,4 @@
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:greenhouse_app/config/api_config.dart';
 import 'package:greenhouse_app/models/api_helpers.dart';
@@ -12,11 +13,12 @@ void main() {
     test('ApiConfig builds URIs with normalized slashes and query params', () {
       expect(
         ApiConfig.uri('/api/devices').toString(),
-        'http://10.0.2.2:8000/api/devices',
+        'https://greenhouse-backend-9usj.onrender.com/api/devices',
       );
+
       expect(
         ApiConfig.uri('api/measurements', {'page': '2'}).toString(),
-        'http://10.0.2.2:8000/api/measurements?page=2',
+        'https://greenhouse-backend-9usj.onrender.com/api/measurements?page=2',
       );
     });
 
@@ -63,7 +65,10 @@ void main() {
       expect(session.userId, 3);
       expect(session.userIri, '/api/users/3');
       expect(session.displayName, 'Atef Ben');
-      expect(AuthSession.fromJson(session.toJson()).email, 'atef@example.com');
+      expect(
+        AuthSession.fromJson(session.toJson()).email,
+        'atef@example.com',
+      );
     });
 
     test('Device parses both isActive and active fields', () {
@@ -91,16 +96,19 @@ void main() {
             .normalizedType,
         GreenhouseSensorType.temperature,
       );
+
       expect(
         Sensor.fromJson({'id': 2, 'type': 'air_humidity', 'unit': '%'})
             .normalizedType,
         GreenhouseSensorType.airHumidity,
       );
+
       expect(
         Sensor.fromJson({'id': 3, 'type': 'soil_moisture', 'unit': '%'})
             .normalizedType,
         GreenhouseSensorType.soilMoisture,
       );
+
       expect(
         Sensor.fromJson({
           'id': 4,
@@ -119,6 +127,7 @@ void main() {
         'measuredAt': '2026-11-26T21:15:00Z',
         'sensor': '/api/sensors/1',
       });
+
       expect(m.value, 29.0);
       expect(m.sensorId, 1);
 
@@ -131,6 +140,7 @@ void main() {
         'device': '/api/devices/1',
         'createdBy': '/api/users/2',
       });
+
       expect(cmd.actuator, 'pump');
       expect(cmd.action, 'ON');
       expect(cmd.durationSeconds, 30);
