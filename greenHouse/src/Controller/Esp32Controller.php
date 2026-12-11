@@ -16,7 +16,7 @@ final class Esp32Controller extends AbstractController
 {
     private const ALLOWED_SENSORS = [
         'temperature',
-        'air_humidity',
+        'humidity',
         'light',
         'soil_moisture',
     ];
